@@ -7,10 +7,12 @@
 
 #include <stdint.h>
 
+/* Base addresses for the peripherals we use. */
 #define RCC_BASE            (0x40023800UL)
 #define GPIOB_BASE          (0x40020400UL)
 #define SYSTICK_BASE        (0xE000E010UL)
 
+/* Memory-mapped peripheral registers. */
 #define RCC_AHB1ENR         (*(volatile uint32_t *)(RCC_BASE + 0x30UL))
 
 #define GPIOB_MODER         (*(volatile uint32_t *)(GPIOB_BASE + 0x00UL))
@@ -34,9 +36,11 @@
 
 static void gpio_init_for_d15(void)
 {
+    /* Enable the peripheral clock before accessing GPIOB registers. */
     RCC_AHB1ENR |= RCC_AHB1ENR_GPIOBEN;
     (void)RCC_AHB1ENR;
 
+    /* Configure PB8 as a standard push-pull output for the LED. */
     GPIOB_MODER &= ~(3UL << (GPIO_PIN_8 * 2U));
     GPIOB_MODER |= (GPIO_MODE_OUTPUT << (GPIO_PIN_8 * 2U));
     GPIOB_OTYPER &= ~(1UL << GPIO_PIN_8);
@@ -56,6 +60,7 @@ static void delay_ms(uint32_t ms)
 {
     while (ms-- > 0UL)
     {
+        /* COUNTFLAG is set each time SysTick reaches zero. */
         while ((SYST_CSR & SYST_CSR_COUNTFLAG) == 0UL)
         {
         }
@@ -69,9 +74,11 @@ int main(void)
 
     for (;;)
     {
+        /* Set PB8 high to turn the LED on. */
         GPIOB_BSRR = (1UL << GPIO_PIN_8);
         delay_ms(200U);
 
+        /* Write to the upper half of BSRR to drive PB8 low. */
         GPIOB_BSRR = (1UL << (GPIO_PIN_8 + 16U));
         delay_ms(200U);
     }
