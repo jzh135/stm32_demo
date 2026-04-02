@@ -8,14 +8,14 @@
 #include <stdint.h>
 #include <stdio.h>
 
-/* Base addresses for the peripherals we use. */
+/* Base addresses for the peripherals touched by this demo. */
 #define RCC_BASE            (0x40023800UL)
 #define GPIOA_BASE          (0x40020000UL)
 #define GPIOB_BASE          (0x40020400UL)
 #define SYSTICK_BASE        (0xE000E010UL)
 #define USART2_BASE         (0x40004400UL)
 
-/* Memory-mapped peripheral registers. */
+/* Direct register aliases used for bare-metal peripheral access. */
 #define RCC_AHB1ENR         (*(volatile uint32_t *)(RCC_BASE + 0x30UL))
 #define RCC_APB1ENR         (*(volatile uint32_t *)(RCC_BASE + 0x40UL))
 
@@ -55,13 +55,18 @@
 
 static void gpio_init_for_d15(void)
 {
-    /* Enable the peripheral clock before accessing GPIOB registers. */
+    /* GPIOB must be clocked before any of its configuration registers respond. */
     RCC_AHB1ENR |= RCC_AHB1ENR_GPIOBEN;
     (void)RCC_AHB1ENR;
 
-    /* Configure PB8 as a standard push-pull output for the LED. */
+    /*
+     * Configure PB8, which is routed to Arduino D15 on this board, as a
+     * normal digital output so software can drive the LED state directly.
+     */
     GPIOB_MODER &= ~(3UL << (GPIO_PIN_8 * 2U));
     GPIOB_MODER |= (GPIO_MODE_OUTPUT << (GPIO_PIN_8 * 2U));
+
+    /* Use push-pull output, low speed, and no pull resistors for the LED pin. */
     GPIOB_OTYPER &= ~(1UL << GPIO_PIN_8);
     GPIOB_OSPEEDR &= ~(3UL << (GPIO_PIN_8 * 2U));
     GPIOB_PUPDR &= ~(3UL << (GPIO_PIN_8 * 2U));
@@ -69,27 +74,33 @@ static void gpio_init_for_d15(void)
 
 static void uart2_init_115200(void)
 {
-    /* NUCLEO-F446RE ST-LINK VCP uses USART2 on PA2/PA3. */
+    /* NUCLEO-F446RE ST-LINK VCP uses USART2 on PA2 (TX) and PA3 (RX). */
     RCC_AHB1ENR |= RCC_AHB1ENR_GPIOAEN;
     RCC_APB1ENR |= RCC_APB1ENR_USART2EN;
     (void)RCC_APB1ENR;
 
+    /* Switch PA2/PA3 from GPIO mode into alternate-function mode for USART2. */
     GPIOA_MODER &= ~((3UL << (2U * 2U)) | (3UL << (3U * 2U)));
     GPIOA_MODER |= ((GPIO_MODE_AF << (2U * 2U)) | (GPIO_MODE_AF << (3U * 2U)));
 
+    /* Select AF7, the STM32 alternate-function mapping for USART2 on these pins. */
     GPIOA_AFRL &= ~((0xFUL << (2U * 4U)) | (0xFUL << (3U * 4U)));
     GPIOA_AFRL |= ((GPIO_AF7_USART << (2U * 4U)) | (GPIO_AF7_USART << (3U * 4U)));
 
-    /* HSI defaults to 16 MHz after reset, so BRR=139 gives ~115200 baud. */
+    /* HSI defaults to 16 MHz after reset, so BRR=139 gives about 115200 baud. */
     USART2_BRR = 139UL;
+
+    /* Only the transmitter is needed for printf output in this example. */
     USART2_CR1 = USART_CR1_TE | USART_CR1_UE;
 }
 
 static void systick_init_1ms(void)
 {
-    /* Reset clock is HSI = 16 MHz, so 16000 ticks gives a 1 ms interval. */
+    /* With the default 16 MHz HSI clock, 16000 ticks correspond to 1 ms. */
     SYST_RVR = 16000UL - 1UL;
     SYST_CVR = 0UL;
+
+    /* Run SysTick from the processor clock and start the counter. */
     SYST_CSR = SYST_CSR_CLKSOURCE | SYST_CSR_ENABLE;
 }
 
@@ -97,7 +108,7 @@ static void delay_ms(uint32_t ms)
 {
     while (ms-- > 0UL)
     {
-        /* COUNTFLAG is set each time SysTick reaches zero. */
+        /* Wait for one full SysTick wrap, which represents 1 ms. */
         while ((SYST_CSR & SYST_CSR_COUNTFLAG) == 0UL)
         {
         }
@@ -106,29 +117,33 @@ static void delay_ms(uint32_t ms)
 
 int __io_putchar(int ch)
 {
+    /* Block until the transmit data register is ready for the next byte. */
     while ((USART2_SR & USART_SR_TXE) == 0UL)
     {
     }
 
+    /* Writing DR starts transmission of the outgoing character. */
     USART2_DR = (uint8_t)ch;
     return ch;
 }
 
 int main(void)
 {
+    /* Bring up the LED GPIO, the millisecond timebase, and the UART console. */
     gpio_init_for_d15();
     systick_init_1ms();
     uart2_init_115200();
 
+    /* Send a startup banner so the serial terminal shows the firmware is alive. */
     printf("Hello World\r\n");
 
     for (;;)
     {
-        /* Set PB8 high to turn the LED on. */
+        /* Drive PB8 high to energize the LED/load connected to Arduino D15. */
         GPIOB_BSRR = (1UL << GPIO_PIN_8);
         delay_ms(200U);
 
-        /* Write to the upper half of BSRR to drive PB8 low. */
+        /* Drive PB8 low using the reset half of BSRR, then wait again. */
         GPIOB_BSRR = (1UL << (GPIO_PIN_8 + 16U));
         delay_ms(200U);
     }
